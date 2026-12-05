@@ -40,9 +40,10 @@ permissions:
 jobs:
   setup:
     if: >
-      github.event_name == 'workflow_dispatch' ||
+      github.repository == 'I-am-PUID-0/DUMB' &&
+      (github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.merged == true &&
-      startsWith(github.event.pull_request.title, 'chore(master): release '))
+      startsWith(github.event.pull_request.title, 'chore(master): release ')))
     runs-on: ubuntu-latest
     permissions:
       contents: read
