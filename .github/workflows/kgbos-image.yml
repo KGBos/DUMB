@@ -2,8 +2,9 @@ name: KGBos image
 
 # KGBos fork only: builds a pinned commit natively for linux/arm64 and
 # publishes ghcr.io/kgbos/dumb. Pull requests build without publishing.
-# Upgrade: set REF and the build-args from the arm64 provenance attestation
-# of the matching upstream image.
+# Patches live on kgbos/<release> (upstream tag + one commit each); REF pins it.
+# Upgrade: new kgbos/<release> branch, then set REF and the build-args from the
+# arm64 provenance attestation of the matching upstream image.
 
 on:
   workflow_dispatch:
@@ -18,7 +19,7 @@ permissions:
   packages: write
 
 env:
-  REF: ebfdf2dec74bf451b03d81fa0659badbc53b9e14 # 2.23.0
+  REF: bf6ce54248b3735f8dd0f69561255cbd0357ffa8 # kgbos/2.23.0: 2.23.0 + patches
 
 jobs:
   arm64:
@@ -30,6 +31,8 @@ jobs:
         with:
           ref: ${{ env.REF }}
           persist-credentials: false
+      # One line per patch on the release branch: fail if REF lost it.
+      - run: grep -q 'MediaBrowser Token=' utils/media_protection.py
       # 2.23.0 predates upstream's cli_debrid -> clyde rename; drop on the next bump.
       - run: sed -i 's#mv cli_debrid-\*/\*#mv clyde-*/*#' Dockerfile && grep -q 'mv clyde-' Dockerfile
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
