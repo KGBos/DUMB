@@ -1,10 +1,11 @@
 name: KGBos image
 
 # KGBos fork only: builds a pinned commit natively for linux/arm64 and
-# publishes ghcr.io/kgbos/dumb. Pull requests build without publishing.
+# linux/amd64 and publishes ghcr.io/kgbos/dumb, one tag per arch plus a
+# multi-arch index. Pull requests build without publishing.
 # Patches live on kgbos/<release> (upstream tag + one commit each); REF pins it.
 # Upgrade: new kgbos/<release> branch, then set REF and the build-args from the
-# arm64 provenance attestation of the matching upstream image.
+# arm64 provenance attestation of the matching upstream image (amd64 reuses them).
 
 on:
   workflow_dispatch:
@@ -22,9 +23,15 @@ env:
   REF: bf6ce54248b3735f8dd0f69561255cbd0357ffa8 # kgbos/2.23.0: 2.23.0 + patches
 
 jobs:
-  arm64:
+  build:
+    name: ${{ matrix.arch }}
     if: github.repository == 'KGBos/DUMB'
-    runs-on: ubuntu-24.04-arm
+    strategy:
+      matrix:
+        include:
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+          - { arch: amd64, runner: ubuntu-24.04 }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,9 +52,9 @@ jobs:
         with:
           context: .
           target: final-stage
-          platforms: linux/arm64
+          platforms: linux/${{ matrix.arch }}
           push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/dev' }}
-          tags: ghcr.io/kgbos/dumb:2.23.0-arm64-${{ github.run_number }}
+          tags: ghcr.io/kgbos/dumb:2.23.0-${{ matrix.arch }}-${{ github.run_number }}
           labels: |
             org.opencontainers.image.source=https://github.com/KGBos/DUMB
             org.opencontainers.image.revision=${{ env.REF }}
@@ -65,3 +72,23 @@ jobs:
             SYS_STATS_TAG=v4.1
             ZILEAN_TAG=v3.5.0
             ZURG_REF=40d409047a806ab1245f5670e4045bdf83e82915
+      # The published image, not just the checkout, carries the patch.
+      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
+        run: docker run --rm --entrypoint grep "ghcr.io/kgbos/dumb:2.23.0-${{ matrix.arch }}-${{ github.run_number }}" -c 'MediaBrowser Token' /utils/media_protection.py
+
+  index:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      IMAGE: ghcr.io/kgbos/dumb:2.23.0
+      RUN: ${{ github.run_number }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: docker buildx imagetools create -t "$IMAGE-$RUN" "$IMAGE-arm64-$RUN" "$IMAGE-amd64-$RUN"
+      - run: docker buildx imagetools inspect "$IMAGE-$RUN"
