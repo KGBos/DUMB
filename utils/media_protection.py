@@ -402,6 +402,8 @@ class MediaBrowserAdapter(MediaServerAdapter):
             raise RuntimeError(f"{self.key.title()} API key is not configured")
         headers = dict(kwargs.pop("headers", {}) or {})
         headers["X-Emby-Token"] = self.api_key
+        if self.key == "jellyfin":
+            headers["Authorization"] = f"MediaBrowser Token={json.dumps(self.api_key)}"
         response = requests.request(
             method,
             f"{self.base_url}{path}",
