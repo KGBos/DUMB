@@ -2,8 +2,9 @@ name: KGBos image
 
 # KGBos fork only: builds a pinned commit natively for linux/arm64 and
 # publishes ghcr.io/kgbos/dumb. Pull requests build without publishing.
-# Upgrade: set REF and the build-args from the arm64 provenance attestation
-# of the matching upstream image.
+# Patches live on kgbos/<release> (upstream tag + one commit each); REF pins it.
+# Upgrade: new kgbos/<release> branch, then set REF and the build-args from the
+# arm64 provenance attestation of the matching upstream image.
 
 on:
   workflow_dispatch:
@@ -18,7 +19,7 @@ permissions:
   packages: write
 
 env:
-  REF: ebfdf2dec74bf451b03d81fa0659badbc53b9e14 # 2.23.0
+  REF: bf6ce54248b3735f8dd0f69561255cbd0357ffa8 # kgbos/2.23.0: 2.23.0 + patches
 
 jobs:
   arm64:
