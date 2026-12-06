@@ -1,10 +1,12 @@
 name: KGBos image
 
-# KGBos fork only: builds a pinned commit natively for linux/arm64 and
-# publishes ghcr.io/kgbos/dumb. Pull requests build without publishing.
-# Patches live on kgbos/<release> (upstream tag + one commit each); REF pins it.
-# Upgrade: new kgbos/<release> branch, then set REF and the build-args from the
-# arm64 provenance attestation of the matching upstream image.
+# KGBos fork only: builds the release branch kgbos/<RELEASE> natively for
+# linux/arm64 and publishes ghcr.io/kgbos/dumb. Production images are built from
+# a kgbos/* release branch (an upstream tag plus carried fixes), never from dev:
+# dev only holds this workflow. Pull requests build without publishing.
+# Upgrade: cut kgbos/<new> from the upstream tag, then set RELEASE and the
+# build-args below from the arm64 provenance attestation of the matching
+# upstream image. kgbos/2.23.0 and its image stay as the rollback.
 
 on:
   workflow_dispatch:
@@ -19,24 +21,25 @@ permissions:
   packages: write
 
 env:
-  REF: bf6ce54248b3735f8dd0f69561255cbd0357ffa8 # kgbos/2.23.0: 2.23.0 + patches
+  RELEASE: 2.25.0
+  IMAGE: ghcr.io/kgbos/dumb
 
 jobs:
   arm64:
     if: github.repository == 'KGBos/DUMB'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
+    env:
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/dev' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.REF }}
+          ref: refs/heads/kgbos/${{ env.RELEASE }}
           persist-credentials: false
-      # One line per patch on the release branch: fail if REF lost it.
-      - run: grep -q 'MediaBrowser Token=' utils/media_protection.py
-      # 2.23.0 predates upstream's cli_debrid -> clyde rename; drop on the next bump.
-      - run: sed -i 's#mv cli_debrid-\*/\*#mv clyde-*/*#' Dockerfile && grep -q 'mv clyde-' Dockerfile
+      - name: Record the source revision
+        run: echo "REVISION=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
+        if: env.PUBLISH == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -46,22 +49,47 @@ jobs:
           context: .
           target: final-stage
           platforms: linux/arm64
-          push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/dev' }}
-          tags: ghcr.io/kgbos/dumb:2.23.0-arm64-${{ github.run_number }}
+          load: true
+          tags: ${{ env.IMAGE }}:${{ env.RELEASE }}-arm64-${{ github.run_number }}
           labels: |
             org.opencontainers.image.source=https://github.com/KGBos/DUMB
-            org.opencontainers.image.revision=${{ env.REF }}
+            org.opencontainers.image.revision=${{ env.REVISION }}
+          # Provenance of upstream iampuid0/dumb:2.25.0 (arm64), revision c760fcad.
           build-args: |
-            APT_REFRESH=2026-10-13
-            CLI_DEBRID_TAG=v0.7.23
-            DUMB_DOCS_REF=36c023877683ff788ccd603934a03c3c5aadc1cc
-            DUMB_FRONTEND_TAG=v1.89.0
-            GO_VERSION=1.27.2
-            NPM_VERSION=12.2.0
-            PGADMIN_VERSION=9.18
-            PNPM_VERSION=10.34.6
-            POETRY_VERSION=2.5.1
-            RCLONE_TAG=1.75.2
+            APT_REFRESH=2026-12-01
+            CLI_DEBRID_TAG=v0.9.3
+            DEV_VERSION=
+            DUMB_API_VERSION=
+            DUMB_DOCS_REF=7ba1598e109340fe40d1f6694d5ae05a56ef7121
+            DUMB_FRONTEND_PACKAGE_VERSION=1.92.1
+            DUMB_FRONTEND_REF=v1.92.1
+            DUMB_FRONTEND_SHA=8c85ab407949f980857e4af1fb261b00f6bac1d3
+            DUMB_FRONTEND_SOURCE_KIND=release
+            GO_VERSION=1.27.4
+            NPM_VERSION=12.2.3
+            PGADMIN_VERSION=9.19
+            PNPM_VERSION=10.34.9
+            POETRY_VERSION=2.5.2
+            RCLONE_TAG=1.76.0
             SYS_STATS_TAG=v4.1
             ZILEAN_TAG=v3.5.0
-            ZURG_REF=40d409047a806ab1245f5670e4045bdf83e82915
+            ZURG_REF=e4e96a61190ac2ae7896817a2fe5021915690997
+      # Checks on the built image, before anything is pushed. No binds, no network.
+      - name: Image checks
+        run: |
+          set -euo pipefail
+          image="$IMAGE:$RELEASE-arm64-${{ github.run_number }}"
+          # The Jellyfin MediaBrowser Authorization header (#1025 P7).
+          test "$(docker run --rm --network none --entrypoint grep "$image" -c 'MediaBrowser Token=' /utils/media_protection.py)" -ge 1
+          docker run --rm --network none --entrypoint /venv/bin/python3 "$image" \
+            -c 'import sys; sys.path.insert(0, "/"); import utils.media_protection, utils.logger'
+          test "$(docker image inspect "$image" --format '{{.Architecture}}')" = arm64
+          test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$REVISION"
+      - name: Push and print the digest
+        if: env.PUBLISH == 'true'
+        run: |
+          set -euo pipefail
+          image="$IMAGE:$RELEASE-arm64-${{ github.run_number }}"
+          docker push "$image"
+          digest="$(docker image inspect "$image" --format '{{index .RepoDigests 0}}')"
+          echo "published $digest from $REVISION" | tee -a "$GITHUB_STEP_SUMMARY"
